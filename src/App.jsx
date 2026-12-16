@@ -13,6 +13,7 @@ import {
   Users,
   RefreshCw,
   Server,
+  LayoutDashboard,
 } from 'lucide-react';
 import { USER_MODELS, USER_TYPES, ENERGY_LEVELS, TIME_OF_DAY_OPTIONS } from './models/userModels.js';
 import { createInitialTasks } from './data/sampleTasks.js';
@@ -27,6 +28,7 @@ import {
   getTodayIso,
 } from './engine/smartEngine.js';
 import { api } from './api/client.js';
+import InfographicLandingView from './components/InfographicLandingView.jsx';
 import TaskModal from './components/TaskModal.jsx';
 import RecommendationCard from './components/RecommendationCard.jsx';
 import SummaryReportView from './components/SummaryReportView.jsx';
@@ -73,7 +75,7 @@ function loadCachedState() {
 export default function App() {
   const [state, setState] = useState(() => loadCachedState() || createDefaultClientState());
   const [backendStatus, setBackendStatus] = useState({ connected: false, storageMode: 'connecting' });
-  const [activeTab, setActiveTab] = useState('workspace'); // workspace | report | models
+  const [activeTab, setActiveTab] = useState('overview'); // overview | workspace | report | models
   const [statusFilter, setStatusFilter] = useState('all'); // all | pending | completed
   const [modalOpen, setModalOpen] = useState(false);
   const [editingTask, setEditingTask] = useState(null);
@@ -475,6 +477,13 @@ export default function App() {
       <nav className="nav-tabs" aria-label="Main sections">
         <button
           type="button"
+          className={`nav-tab ${activeTab === 'overview' ? 'active' : ''}`}
+          onClick={() => setActiveTab('overview')}
+        >
+          <LayoutDashboard size={16} /> Overview
+        </button>
+        <button
+          type="button"
           className={`nav-tab ${activeTab === 'workspace' ? 'active' : ''}`}
           onClick={() => setActiveTab('workspace')}
         >
@@ -495,6 +504,22 @@ export default function App() {
           <Users size={16} /> User Models & Autonomy
         </button>
       </nav>
+
+      {activeTab === 'overview' && (
+        <InfographicLandingView
+          tasks={state.tasks}
+          autonomyLog={state.autonomyLog}
+          backendStatus={backendStatus}
+          activeUserType={state.activeUserType}
+          onEnterWorkspace={(userType) => {
+            if (userType && userType !== state.activeUserType) {
+              handleSwitchUserType(userType);
+            }
+            setActiveTab('workspace');
+          }}
+          onOpenReport={() => setActiveTab('report')}
+        />
+      )}
 
       {activeTab === 'workspace' && (
         <div className="workspace-grid">
