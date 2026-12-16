@@ -30,20 +30,33 @@ Switching between user types changes **how the system behaves**, not merely its 
 - [User Testing & Autonomy Evaluation](docs/USER_TESTING_AND_AUTONOMY.md) — Verification observations, screenshot evidence, and structured field-testing protocol.
 - [Group Reflection Paper](docs/REFLECTION_PAPER.md) — Answers to all five reflection guide questions grounded in prototype behavior and testing.
 
+## Full-Stack Architecture & Free Vercel Hosting
+- **Frontend**: React 19 + Vite (`src/`)
+- **Backend API**: Express 5 REST API (`server/app.js`, Vercel serverless entry at `api/index.js`)
+- **Free Storage Adapters** (`server/storage.js`):
+  - Automatically uses **Neon Postgres** (`DATABASE_URL`) or **Upstash Redis** (`UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN`) when provisioned on Vercel Marketplace (free tiers).
+  - Automatically falls back to in-memory workspace storage paired with browser `localStorage` cache when no database env vars are configured.
+
 ## Running Locally
 
 ### Prerequisites
 - Node.js 18+ and npm
 
-### Install & Run
+### Install & Run Full Stack
 ```bash
 npm install
+npm run build
+npm start
+```
+Then open `http://localhost:3001` (serves both the `/api/*` backend and built frontend).
+
+For hot-reload development, run the API server and Vite dev server in two terminals:
+```bash
+npm run dev:api
 npm run dev
 ```
-Open the local URL printed by Vite (typically `http://localhost:5173`).
 
-### Run Automated Tests & Production Build
+### Run Automated Tests
 ```bash
 npm test
-npm run build
 ```

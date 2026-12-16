@@ -12,6 +12,7 @@ import {
   BarChart3,
   Users,
   RefreshCw,
+  Server,
 } from 'lucide-react';
 import { USER_MODELS, USER_TYPES, ENERGY_LEVELS, TIME_OF_DAY_OPTIONS } from './models/userModels.js';
 import { createInitialTasks } from './data/sampleTasks.js';
@@ -25,6 +26,7 @@ import {
   getCurrentTimeOfDay,
   getTodayIso,
 } from './engine/smartEngine.js';
+import { api } from './api/client.js';
 import TaskModal from './components/TaskModal.jsx';
 import RecommendationCard from './components/RecommendationCard.jsx';
 import SummaryReportView from './components/SummaryReportView.jsx';
@@ -32,18 +34,7 @@ import UserModelInspectorView from './components/UserModelInspectorView.jsx';
 
 const STORAGE_KEY = 'autonotask_pit_state_v1';
 
-function loadInitialState() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed && Array.isArray(parsed.tasks)) {
-        return parsed;
-      }
-    }
-  } catch {
-    // Fallback to defaults if storage is unavailable
-  }
+function createDefaultClientState() {
   return {
     activeUserType: USER_TYPES.STRUCTURED_PLANNER,
     tasks: createInitialTasks(),
@@ -64,8 +55,24 @@ function loadInitialState() {
   };
 }
 
+function loadCachedState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && Array.isArray(parsed.tasks)) {
+        return parsed;
+      }
+    }
+  } catch {
+    // Fallback to defaults if storage is unavailable
+  }
+  return null;
+}
+
 export default function App() {
-  const [state, setState] = useState(loadInitialState);
+  const [state, setState] = useState(() => loadCachedState() || createDefaultClientState());
+  const [backendStatus, setBackendStatus] = useState({ connected: false, storageMode: 'connecting' });
   const [activeTab, setActiveTab] = useState('workspace'); // workspace | report | models
   const [statusFilter, setStatusFilter] = useState('all'); // all | pending | completed
   const [modalOpen, setModalOpen] = useState(false);
@@ -79,6 +86,32 @@ export default function App() {
     currentEnergy: 'medium',
     timeOfDay: getCurrentTimeOfDay(),
   }));
+
+  useEffect(() => {
+    let active = true;
+    const cached = loadCachedState();
+
+    api.getState()
+      .then(async (res) => {
+        if (!active) return;
+        setBackendStatus({ connected: true, storageMode: res.storageMode || 'memory' });
+        // If backend has default memory state while user already had local edits, sync them up
+        if (res.storageMode === 'memory' && cached && cached.autonomyLog?.length > 1) {
+          const synced = await api.syncState({ state: cached });
+          if (active && synced?.state) setState(synced.state);
+        } else if (res?.state) {
+          setState(res.state);
+        }
+      })
+      .catch(() => {
+        if (!active) return;
+        setBackendStatus({ connected: false, storageMode: 'local-cache' });
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     try {
@@ -175,23 +208,36 @@ export default function App() {
       activeUserType: newType,
     }));
     setOnDemandRequested(false);
+    api.syncState({ activeUserType: newType })
+      .then((res) => {
+        if (res?.state) setState(res.state);
+        setBackendStatus((s) => ({ ...s, connected: true }));
+      })
+      .catch(() => {});
     showToast(`Switched user model to ${USER_MODELS[newType].name}`);
   };
 
   const handleSaveTask = (taskForm) => {
     if (editingTask) {
+      const targetId = editingTask.id;
       setState((prev) => ({
         ...prev,
         tasks: prev.tasks.map((t) =>
-          t.id === editingTask.id ? { ...t, ...taskForm, lastModifiedBy: 'user_manual' } : t
+          t.id === targetId ? { ...t, ...taskForm, lastModifiedBy: 'user_manual' } : t
         ),
         autonomyLog: [appendLog('manual', `Edited task "${taskForm.title}"`), ...prev.autonomyLog],
       }));
+      api.updateTask(targetId, taskForm)
+        .then((res) => {
+          if (res?.state) setState(res.state);
+        })
+        .catch(() => {});
       showToast('Task updated');
     } else {
+      const tempId = `t-${Date.now()}`;
       const newTask = {
         ...taskForm,
-        id: `t-${Date.now()}`,
+        id: tempId,
         status: 'pending',
         daysPending: 0,
         createdAt: new Date().toISOString(),
@@ -203,6 +249,11 @@ export default function App() {
         tasks: [newTask, ...prev.tasks],
         autonomyLog: [appendLog('manual', `Added task "${taskForm.title}"`), ...prev.autonomyLog],
       }));
+      api.createTask(taskForm)
+        .then((res) => {
+          if (res?.state) setState(res.state);
+        })
+        .catch(() => {});
       showToast('Task added');
     }
     setModalOpen(false);
@@ -230,6 +281,11 @@ export default function App() {
         ...prev.autonomyLog,
       ],
     }));
+    api.updateTask(task.id, { status: nextStatus })
+      .then((res) => {
+        if (res?.state) setState(res.state);
+      })
+      .catch(() => {});
     showToast(nextStatus === 'completed' ? 'Marked completed!' : 'Moved back to pending');
   };
 
@@ -239,6 +295,11 @@ export default function App() {
       tasks: prev.tasks.filter((t) => t.id !== task.id),
       autonomyLog: [appendLog('manual', `Deleted task "${task.title}"`), ...prev.autonomyLog],
     }));
+    api.deleteTask(task.id)
+      .then((res) => {
+        if (res?.state) setState(res.state);
+      })
+      .catch(() => {});
     showToast('Task deleted');
   };
 
@@ -252,6 +313,11 @@ export default function App() {
         ...prev.autonomyLog,
       ],
     }));
+    api.decideRecommendation({ recommendation: rec, decision: 'accepted' })
+      .then((res) => {
+        if (res?.state) setState(res.state);
+      })
+      .catch(() => {});
     showToast('Suggestion accepted and applied');
   };
 
@@ -265,6 +331,11 @@ export default function App() {
         ...prev.autonomyLog,
       ],
     }));
+    api.decideRecommendation({ recommendation: rec, decision: 'modified', customPatch })
+      .then((res) => {
+        if (res?.state) setState(res.state);
+      })
+      .catch(() => {});
     showToast('Applied your customized version');
   };
 
@@ -277,6 +348,11 @@ export default function App() {
         ...prev.autonomyLog,
       ],
     }));
+    api.decideRecommendation({ recommendation: rec, decision: 'rejected', reason })
+      .then((res) => {
+        if (res?.state) setState(res.state);
+      })
+      .catch(() => {});
     showToast('Suggestion rejected — tasks unchanged');
   };
 
@@ -291,24 +367,26 @@ export default function App() {
         },
       },
     }));
+    api.syncState({ activeUserType: state.activeUserType, settingsPatch: patch })
+      .then((res) => {
+        if (res?.state) setState(res.state);
+      })
+      .catch(() => {});
     showToast('Preferences saved');
   };
 
   const handleResetDemo = () => {
     localStorage.removeItem(STORAGE_KEY);
-    setState({
-      activeUserType: state.activeUserType,
-      tasks: createInitialTasks(),
-      settingsByModel: {
-        [USER_TYPES.STRUCTURED_PLANNER]: { ...USER_MODELS[USER_TYPES.STRUCTURED_PLANNER].defaultConfig },
-        [USER_TYPES.ADAPTIVE_EXPLORER]: { ...USER_MODELS[USER_TYPES.ADAPTIVE_EXPLORER].defaultConfig },
-      },
-      handledKeys: [],
-      autonomyLog: [
-        appendLog('manual', 'Reset workspace to initial sample dataset.'),
-      ],
-    });
+    const fresh = createDefaultClientState();
+    fresh.activeUserType = state.activeUserType;
+    fresh.autonomyLog = [appendLog('manual', 'Reset workspace to initial sample dataset.')];
+    setState(fresh);
     setOnDemandRequested(false);
+    api.resetWorkspace()
+      .then((res) => {
+        if (res?.state) setState(res.state);
+      })
+      .catch(() => {});
     showToast('Sample dataset restored');
   };
 
@@ -354,6 +432,16 @@ export default function App() {
         </div>
 
         <div className="header-controls">
+          <span
+            className={`badge ${backendStatus.connected ? 'badge-success' : 'badge-warning'}`}
+            title="Full-stack Express API status"
+          >
+            <Server size={12} />
+            {backendStatus.connected
+              ? `API Online (${backendStatus.storageMode})`
+              : 'Local Fallback'}
+          </span>
+
           <div className="model-switcher" role="group" aria-label="Switch user type">
             <button
               type="button"
